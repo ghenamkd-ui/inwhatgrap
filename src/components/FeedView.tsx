@@ -250,7 +250,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleDeletePost(post.id)}
-                        title={me.role === 'admin' ? 'حذف بصلاحية المدير' : 'حذف المنشور'}
+                        title={me.role === 'admin' ? 'حذف بصلاحية الإدارة' : 'حذف المنشور'}
                         aria-label="حذف المنشور"
                         className="min-h-[38px] min-w-[38px] rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 flex items-center justify-center transition-colors"
                       >

@@ -201,7 +201,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div className="pt-4 mt-4 border-t border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-center sm:justify-start gap-2">
                 <span className="text-xs font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-1 ml-2">
                   <Shield className="w-3.5 h-3.5" />
-                  <span>تحكم المدير:</span>
+                  <span>إدارة الحساب:</span>
                 </span>
                 <button
                   type="button"

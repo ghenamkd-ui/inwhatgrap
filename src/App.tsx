@@ -19,6 +19,7 @@ import { type CreateKind, CreateModal } from './components/CreateModal';
 import { FeedView } from './components/FeedView';
 import { ProfileView } from './components/ProfileView';
 import { ReelsView } from './components/ReelsView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { ShareToChatModal } from './components/ShareToChatModal';
 import { StoryViewerModal } from './components/StoryViewerModal';
 import type {
@@ -456,7 +457,7 @@ export default function App() {
             className="flex items-center gap-2.5 shrink-0"
           >
             <img
-              src="/src/assets/images/inwhatgrap_logo_1795889559037.jpg"
+              src="/pwa-512x512.png"
               alt="inwhatgrap"
               referrerPolicy="no-referrer"
               className="w-8 h-8 rounded-xl object-cover"
@@ -531,13 +532,14 @@ export default function App() {
                 }`}
               >
                 <Shield className="w-4 h-4" />
-                <span>المدير</span>
+                <span>إدارة التطبيق</span>
               </button>
             )}
           </nav>
 
           {/* Zone 3: Primary Action + Compact Account Controls */}
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
             <button
               type="button"
               onClick={() => setCreateKind('post')}
@@ -776,7 +778,7 @@ export default function App() {
             }`}
           >
             <Shield className="w-5 h-5" />
-            <span className="text-[10px] font-medium">المدير</span>
+            <span className="text-[10px] font-medium">الإدارة</span>
           </button>
         )}
       </nav>

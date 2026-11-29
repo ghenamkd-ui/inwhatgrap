@@ -275,7 +275,7 @@ function createInitialSeed(): DatabaseSchema {
       type: 'group',
       name: 'مجتمع inwhatgrap العام',
       description: 'قروب مفتوح للأعضاء لمشاركة المنشورات والريلز والمكالمات الجماعية.',
-      avatarUrl: '/src/assets/images/inwhatgrap_logo_1795889559037.jpg',
+      avatarUrl: '/pwa-512x512.png',
       creatorId: 'usr_noor_arch',
       adminIds: ['usr_noor_arch'],
       memberIds: ['usr_noor_arch', 'usr_tariq_coffee', 'usr_layla_sky'],
@@ -427,8 +427,72 @@ function normalizeUsername(raw: string): string {
   return raw.trim().toLowerCase().replace(/^@+/, '').replace(/[^a-z0-9._]/g, '');
 }
 
+function getConfiguredAdminEmail(): string {
+  return (process.env.ADMIN_EMAIL || 'ghenamkd@gmail.com').trim().toLowerCase();
+}
+
+function getConfiguredAdminPasscode(): string {
+  return (process.env.ADMIN_PASSCODE || '').trim();
+}
+
 function hasAnyAdmin(): boolean {
   return db.users.some((u) => u.role === 'admin' && !u.isSuspended);
+}
+
+function ensureConfiguredAdmin(): StoredUser | null {
+  const envPasscode = getConfiguredAdminPasscode();
+  if (!envPasscode) return null;
+  const adminEmail = getConfiguredAdminEmail();
+
+  // Ensure only this account holds the admin role
+  for (const u of db.users) {
+    if (u.role === 'admin' && u.contact.toLowerCase() !== adminEmail) {
+      u.role = 'user';
+    }
+  }
+
+  let adminUser = db.users.find(
+    (u) => u.role === 'admin' || u.contact.toLowerCase() === adminEmail
+  );
+  if (!adminUser) {
+    adminUser = {
+      id: `usr_admin_sole`,
+      username: 'inwhatgrap',
+      fullName: 'الحساب الرسمي للتطبيق',
+      contact: adminEmail,
+      passwordHash: null,
+      bio: 'الحساب الرسمي لتطبيق inwhatgrap',
+      avatarUrl: '/pwa-512x512.png',
+      role: 'admin',
+      isVerified: true,
+      isSuspended: false,
+      followers: [],
+      following: ['usr_noor_arch', 'usr_tariq_coffee', 'usr_layla_sky'],
+      savedPosts: [],
+      createdAt: Date.now(),
+    };
+    db.users.unshift(adminUser);
+  } else {
+    adminUser.role = 'admin';
+    adminUser.isVerified = true;
+    adminUser.isSuspended = false;
+    adminUser.contact = adminEmail;
+    if (!adminUser.username || adminUser.username === 'admin') {
+      adminUser.username = 'inwhatgrap';
+    }
+    if (!adminUser.fullName || adminUser.fullName === 'المدير العام') {
+      adminUser.fullName = 'الحساب الرسمي للتطبيق';
+    }
+    if (!adminUser.bio || adminUser.bio === 'المدير العام لمنصة inwhatgrap') {
+      adminUser.bio = 'الحساب الرسمي لتطبيق inwhatgrap';
+    }
+    if (!adminUser.avatarUrl || adminUser.avatarUrl.includes('inwhatgrap_logo_')) {
+      adminUser.avatarUrl = '/pwa-512x512.png';
+    }
+  }
+  addUserToCommunityGroup(adminUser.id);
+  persist();
+  return adminUser;
 }
 
 function addUserToCommunityGroup(userId: string): void {
@@ -461,7 +525,7 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
     return;
   }
   if (user.isSuspended) {
-    res.status(403).json({ error: 'تم إيقاف هذا الحساب من قبل المدير.' });
+    res.status(403).json({ error: 'تم إيقاف هذا الحساب من قبل إدارة التطبيق.' });
     return;
   }
   req.currentUser = user;
@@ -470,7 +534,7 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
 
 function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
   if (!req.currentUser || req.currentUser.role !== 'admin') {
-    res.status(403).json({ error: 'هذه الصلاحية مخصصة للمدير العام فقط.' });
+    res.status(403).json({ error: 'هذه الصلاحية مخصصة للحساب الرسمي فقط.' });
     return;
   }
   next();
@@ -552,9 +616,11 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, app: 'inwhatgrap' });
   });
 
+  ensureConfiguredAdmin();
+
   // Auth Status
   app.get('/api/auth/status', (_req, res) => {
-    const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
+    const hasEnvPasscode = Boolean(getConfiguredAdminPasscode());
     const adminExists = hasAnyAdmin();
     res.json({
       adminNeedsClaim: !hasEnvPasscode && !adminExists,
@@ -562,15 +628,21 @@ async function startServer(): Promise<void> {
     });
   });
 
-  // First-run atomic Admin claim (only available when ADMIN_PASSCODE is unset and no admin exists)
+  // First-run atomic Official account claim (only available when ADMIN_PASSCODE is unset and no admin exists)
   app.post('/api/auth/claim-admin', (req, res) => {
-    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+    const envPasscode = getConfiguredAdminPasscode();
     if (envPasscode || hasAnyAdmin()) {
-      res.status(409).json({ error: 'حساب المدير مفعل مسبقاً.' });
+      res.status(409).json({ error: 'الحساب الرسمي مفعل مسبقاً.' });
       return;
     }
+    const adminEmail = getConfiguredAdminEmail();
     const { username, fullName, contact, password } = req.body as Record<string, string>;
-    const cleanUsername = normalizeUsername(username || '');
+    const cleanContact = (contact || '').trim().toLowerCase();
+    if (cleanContact !== adminEmail) {
+      res.status(403).json({ error: 'هذا البريد غير مخول لتفعيل الحساب الرسمي.' });
+      return;
+    }
+    const cleanUsername = normalizeUsername(username || 'inwhatgrap');
     if (cleanUsername.length < 3 || cleanUsername.length > 30) {
       res.status(400).json({ error: 'اسم المستخدم يجب أن يكون بين 3 و 30 حرفاً باللاتينية.' });
       return;
@@ -589,13 +661,13 @@ async function startServer(): Promise<void> {
     }
 
     const newAdmin: StoredUser = {
-      id: `usr_${crypto.randomUUID().slice(0, 12)}`,
+      id: 'usr_admin_sole',
       username: cleanUsername,
       fullName: fullName.trim(),
-      contact: (contact || '').trim().slice(0, 120),
+      contact: cleanContact,
       passwordHash: hashPassword(password),
-      bio: 'المدير العام لمنصة inwhatgrap',
-      avatarUrl: '/src/assets/images/inwhatgrap_logo_1795889559037.jpg',
+      bio: 'الحساب الرسمي لتطبيق inwhatgrap',
+      avatarUrl: '/pwa-512x512.png',
       role: 'admin',
       isVerified: true,
       isSuspended: false,
@@ -617,6 +689,9 @@ async function startServer(): Promise<void> {
   app.post('/api/auth/register', (req, res) => {
     const { username, fullName, contact, password } = req.body as Record<string, string>;
     const cleanUsername = normalizeUsername(username || '');
+    const adminEmail = getConfiguredAdminEmail();
+    const adminHandle = normalizeUsername(adminEmail.split('@')[0] || 'admin');
+
     if (cleanUsername.length < 3 || cleanUsername.length > 30) {
       res.status(400).json({ error: 'اسم المستخدم يجب أن يكون 3-30 حرفاً (أحرف إنجليزية، أرقام، نقطة أو _).' });
       return;
@@ -631,6 +706,15 @@ async function startServer(): Promise<void> {
     }
     if (!password || password.length < 6 || password.length > 128) {
       res.status(400).json({ error: 'كلمة المرور يجب أن تكون 6 أحرف على الأقل.' });
+      return;
+    }
+    if (
+      cleanUsername === 'admin' ||
+      cleanUsername === adminHandle ||
+      cleanUsername === 'inwhatgrap' ||
+      contact.trim().toLowerCase() === adminEmail
+    ) {
+      res.status(409).json({ error: 'هذا البريد أو اسم المستخدم محجوز للحساب الرسمي للتطبيق فقط.' });
       return;
     }
     if (db.users.some((u) => u.username === cleanUsername)) {
@@ -667,10 +751,12 @@ async function startServer(): Promise<void> {
     res.status(201).json({ token, user: sanitizeUser(newUser, true) });
   });
 
-  // Login (supports username/contact + password, or ADMIN_PASSCODE if configured)
+  // Login (supports direct email/username + password for both regular users and the sole Admin)
   app.post('/api/auth/login', (req, res) => {
     const { identifier, password, adminPasscode } = req.body as Record<string, string>;
-    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+    const envPasscode = getConfiguredAdminPasscode();
+    const adminEmail = getConfiguredAdminEmail();
+    const adminHandle = normalizeUsername(adminEmail.split('@')[0] || 'admin');
 
     if (adminPasscode && envPasscode) {
       const a = Buffer.from(adminPasscode);
@@ -679,32 +765,7 @@ async function startServer(): Promise<void> {
         res.status(401).json({ error: 'رمز دخول المدير غير صحيح.' });
         return;
       }
-      let adminUser = db.users.find((u) => u.role === 'admin');
-      if (!adminUser) {
-        adminUser = {
-          id: `usr_admin_${crypto.randomUUID().slice(0, 8)}`,
-          username: 'admin',
-          fullName: 'المدير العام',
-          contact: 'admin@inwhatgrap.local',
-          passwordHash: null,
-          bio: 'الهيمنة الإدارية الكاملة على منصة inwhatgrap',
-          avatarUrl: '/src/assets/images/inwhatgrap_logo_1795889559037.jpg',
-          role: 'admin',
-          isVerified: true,
-          isSuspended: false,
-          followers: [],
-          following: [],
-          savedPosts: [],
-          createdAt: Date.now(),
-        };
-        db.users.unshift(adminUser);
-        addUserToCommunityGroup(adminUser.id);
-        persist();
-      }
-      if (adminUser.isSuspended) {
-        adminUser.isSuspended = false;
-        persist();
-      }
+      const adminUser = ensureConfiguredAdmin()!;
       const token = signToken(adminUser.id);
       res.json({ token, user: sanitizeUser(adminUser, true) });
       return;
@@ -712,7 +773,24 @@ async function startServer(): Promise<void> {
 
     const key = (identifier || '').trim().toLowerCase().replace(/^@+/, '');
     if (!key || !password) {
-      res.status(400).json({ error: 'يرجى إدخال اسم المستخدم/الهاتف وكلمة المرور.' });
+      res.status(400).json({ error: 'يرجى إدخال البريد الإلكتروني أو اسم المستخدم وكلمة المرور.' });
+      return;
+    }
+
+    // Direct login for the sole Official/Admin account via ADMIN_PASSCODE
+    if (
+      envPasscode &&
+      (key === adminEmail || key === adminHandle || key === 'inwhatgrap' || key === 'admin')
+    ) {
+      const a = Buffer.from(password);
+      const b = Buffer.from(envPasscode);
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        const adminUser = ensureConfiguredAdmin()!;
+        const token = signToken(adminUser.id);
+        res.json({ token, user: sanitizeUser(adminUser, true) });
+        return;
+      }
+      res.status(401).json({ error: 'بيانات الدخول غير صحيحة.' });
       return;
     }
 
@@ -726,7 +804,7 @@ async function startServer(): Promise<void> {
       return;
     }
     if (user.isSuspended) {
-      res.status(403).json({ error: 'تم تعليق هذا الحساب من قبل المدير.' });
+      res.status(403).json({ error: 'تم تعليق هذا الحساب من قبل إدارة التطبيق.' });
       return;
     }
     const token = signToken(user.id);
@@ -1184,7 +1262,7 @@ async function startServer(): Promise<void> {
     }
     const isGroupAdmin = conv.adminIds.includes(me.id);
     if (me.role !== 'admin' && !isGroupAdmin) {
-      res.status(403).json({ error: 'صلاحية تعديل القروب محصورة بمشرف القروب أو المدير العام.' });
+      res.status(403).json({ error: 'صلاحية تعديل القروب محصورة بمشرف القروب أو إدارة التطبيق.' });
       return;
     }
     const { name, description, addMemberId, removeMemberId } = req.body as {
@@ -1385,18 +1463,15 @@ async function startServer(): Promise<void> {
       }
       target.isSuspended = isSuspended;
       if (isSuspended) {
-        disconnectUserSockets(target.id, 'تم إيقاف الحساب من قبل المدير.');
+        disconnectUserSockets(target.id, 'تم إيقاف الحساب من قبل إدارة التطبيق.');
       }
     }
     if (typeof isVerified === 'boolean') {
       target.isVerified = isVerified;
     }
-    if (role === 'admin' || role === 'user') {
-      if (target.id === me.id && role === 'user') {
-        res.status(400).json({ error: 'لا يمكنك سحب صلاحية الإدارة من نفسك.' });
-        return;
-      }
-      target.role = role;
+    if (role === 'admin' && target.id !== me.id) {
+      res.status(400).json({ error: 'الحساب الرسمي وحيد ولا يمكن منح صلاحيته لحساب آخر.' });
+      return;
     }
     if (typeof fullName === 'string' && fullName.trim().length >= 2) {
       target.fullName = fullName.trim().slice(0, 60);
@@ -1414,7 +1489,7 @@ async function startServer(): Promise<void> {
     const me = req.currentUser!;
     const targetId = req.params.userId;
     if (targetId === me.id) {
-      res.status(400).json({ error: 'لا يمكنك حذف حساب المدير الحالي.' });
+      res.status(400).json({ error: 'لا يمكنك حذف الحساب الرسمي الحالي.' });
       return;
     }
     const target = db.users.find((u) => u.id === targetId);
@@ -1449,7 +1524,7 @@ async function startServer(): Promise<void> {
     db.messages = db.messages.filter((m) => m.senderId !== targetId && !removedConvs.includes(m.conversationId));
     persist();
 
-    disconnectUserSockets(targetId, 'تم حذف حسابك نهائياً من قبل المدير.');
+    disconnectUserSockets(targetId, 'تم حذف حسابك نهائياً من قبل إدارة التطبيق.');
     broadcastAll({
       type: 'user:deleted',
       userId: targetId,

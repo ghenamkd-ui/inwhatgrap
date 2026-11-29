@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, Lock, Mail, Moon, PhoneCall, Shield, Sun, User as UserIcon } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, Moon, PhoneCall, Sun, User as UserIcon } from 'lucide-react';
 import type { AuthStatusResponse, User } from '../types';
 import { apiRequest } from '../utils/api';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface AuthScreenProps {
   darkMode: boolean;
@@ -9,14 +10,14 @@ interface AuthScreenProps {
   onAuthenticated: (token: string, user: User) => void;
 }
 
-type AuthMode = 'login' | 'register' | 'admin';
+type AuthMode = 'login' | 'register';
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   darkMode,
   onToggleDark,
   onAuthenticated,
 }) => {
-  const [mode, setMode] = useState<AuthMode>('register');
+  const [mode, setMode] = useState<AuthMode>('login');
   const [status, setStatus] = useState<AuthStatusResponse | null>(null);
 
   // Form fields
@@ -25,11 +26,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [adminPasscode, setAdminPasscode] = useState('');
   const [showPass, setShowPass] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [canInitializeOfficial, setCanInitializeOfficial] = useState(false);
 
   useEffect(() => {
     apiRequest<AuthStatusResponse>('/api/auth/status')
@@ -37,9 +39,31 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       .catch(() => {});
   }, []);
 
+  const handleInitializeOfficialAccount = async () => {
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await apiRequest<{ token: string; user: User }>('/api/auth/claim-admin', {
+        method: 'POST',
+        body: JSON.stringify({
+          contact: identifier.trim(),
+          fullName: 'الحساب الرسمي للتطبيق',
+          username: 'inwhatgrap',
+          password,
+        }),
+      });
+      onAuthenticated(res.token, res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر تفعيل الحساب الرسمي.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setCanInitializeOfficial(false);
     setLoading(true);
     try {
       if (mode === 'login') {
@@ -48,35 +72,35 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           body: JSON.stringify({ identifier, password }),
         });
         onAuthenticated(res.token, res.user);
-      } else if (mode === 'register') {
+      } else {
         const res = await apiRequest<{ token: string; user: User }>('/api/auth/register', {
           method: 'POST',
           body: JSON.stringify({ contact, fullName, username, password }),
         });
         onAuthenticated(res.token, res.user);
-      } else if (mode === 'admin') {
-        if (status?.hasEnvPasscode) {
-          const res = await apiRequest<{ token: string; user: User }>('/api/auth/login', {
-            method: 'POST',
-            body: JSON.stringify({ adminPasscode }),
-          });
-          onAuthenticated(res.token, res.user);
-        } else {
-          const res = await apiRequest<{ token: string; user: User }>('/api/auth/claim-admin', {
-            method: 'POST',
-            body: JSON.stringify({ contact, fullName, username, password }),
-          });
-          onAuthenticated(res.token, res.user);
-        }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر إتمام العملية.');
+      let currentStatus = status;
+      if (!currentStatus) {
+        currentStatus = await apiRequest<AuthStatusResponse>('/api/auth/status').catch(() => null);
+        if (currentStatus) setStatus(currentStatus);
+      }
+      if (
+        mode === 'login' &&
+        currentStatus?.adminNeedsClaim &&
+        identifier.trim().toLowerCase() === 'ghenamkd@gmail.com' &&
+        password.length >= 6
+      ) {
+        setCanInitializeOfficial(true);
+        setError(null);
+      } else {
+        const msg = err instanceof Error ? err.message : 'تعذر إتمام العملية.';
+        setError(msg);
+      }
     } finally {
       setLoading(false);
     }
   };
-
-  const showAdminTab = Boolean(status?.adminNeedsClaim || status?.hasEnvPasscode);
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-zinc-950 text-slate-900 dark:text-zinc-100 flex flex-col">
@@ -84,7 +108,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       <header className="w-full max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <img
-            src="/src/assets/images/inwhatgrap_logo_1795889559037.jpg"
+            src="/pwa-512x512.png"
             alt="شعار inwhatgrap"
             referrerPolicy="no-referrer"
             className="w-9 h-9 rounded-xl object-cover shadow-sm"
@@ -93,14 +117,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             inwhatgrap
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onToggleDark}
-          className="min-h-[40px] min-w-[40px] px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex items-center justify-center text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white transition-colors"
-          aria-label="تبديل المظهر"
-        >
-          {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-        </button>
+        <div className="flex items-center gap-2">
+          <PWAInstallButton />
+          <button
+            type="button"
+            onClick={onToggleDark}
+            className="min-h-[40px] min-w-[40px] px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex items-center justify-center text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white transition-colors"
+            aria-label="تبديل المظهر"
+          >
+            {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+        </div>
       </header>
 
       {/* Main Instagram-style split */}
@@ -154,7 +181,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl p-6 sm:p-8 shadow-sm">
             <div className="flex flex-col items-center text-center mb-6">
               <img
-                src="/src/assets/images/inwhatgrap_logo_1795889559037.jpg"
+                src="/pwa-512x512.png"
                 alt="inwhatgrap"
                 referrerPolicy="no-referrer"
                 className="w-16 h-16 rounded-2xl object-cover mb-3 shadow-sm"
@@ -165,28 +192,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">
                 {mode === 'register'
                   ? 'أنشئ حسابك كما في انستغرام وابدأ التواصل فوراً'
-                  : mode === 'admin'
-                    ? 'إعداد ودخول المدير العام للهيمنة الكاملة'
-                    : 'سجّل الدخول للوصول إلى حسابك ومحادثاتك'}
+                  : 'سجّل الدخول للوصول إلى حسابك ومحادثاتك'}
               </p>
             </div>
 
-            {/* Mode Segmented Tabs */}
+            {/* Mode Segmented Tabs (Strictly Login & Register) */}
             <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-xl mb-6">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('register');
-                  setError(null);
-                }}
-                className={`flex-1 py-2 px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                  mode === 'register'
-                    ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                حساب جديد
-              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -201,23 +212,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               >
                 تسجيل الدخول
               </button>
-              {showAdminTab && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('admin');
-                    setError(null);
-                  }}
-                  className={`flex-1 py-2 px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap flex items-center justify-center gap-1 ${
-                    mode === 'admin'
-                      ? 'bg-white dark:bg-zinc-900 text-rose-600 dark:text-rose-400 shadow-sm'
-                      : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  <Shield className="w-3.5 h-3.5" />
-                  <span>المدير</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('register');
+                  setError(null);
+                }}
+                className={`flex-1 py-2 px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  mode === 'register'
+                    ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                حساب جديد
+              </button>
             </div>
 
             {error && (
@@ -272,13 +280,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </>
               )}
 
-              {(mode === 'register' || (mode === 'admin' && !status?.hasEnvPasscode)) && (
+              {mode === 'register' && (
                 <>
-                  {mode === 'admin' && (
-                    <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
-                      الإعداد الأولي للمدير: الحساب الذي تنشئه هنا سيحصل على الهيمنة الكاملة (حذف الحسابات، المنشورات، الريلز، والقروبات) وسيتم إغلاق هذا الخيار تلقائياً بعد الإنشاء.
-                    </div>
-                  )}
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-zinc-400 mb-1.5">
                       رقم الهاتف أو البريد الإلكتروني
@@ -287,7 +290,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       <Mail className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
-                        required={mode === 'register'}
+                        required
                         value={contact}
                         onChange={(e) => setContact(e.target.value)}
                         placeholder="name@example.com أو +966..."
@@ -352,42 +355,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </>
               )}
 
-              {mode === 'admin' && status?.hasEnvPasscode && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-zinc-400 mb-1.5">
-                    رمز دخول المدير (ADMIN_PASSCODE)
-                  </label>
-                  <div className="relative">
-                    <Shield className="w-4 h-4 text-rose-500 absolute right-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type={showPass ? 'text' : 'password'}
-                      required
-                      value={adminPasscode}
-                      onChange={(e) => setAdminPasscode(e.target.value)}
-                      placeholder="أدخل رمز المدير السري"
-                      className="w-full h-11 pr-10 pl-10 rounded-xl bg-slate-50 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
-                    />
-                  </div>
-                </div>
-              )}
-
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full h-11 rounded-xl font-semibold text-sm text-white transition-all flex items-center justify-center gap-2 ${
-                  mode === 'admin'
-                    ? 'bg-rose-600 hover:bg-rose-700'
-                    : 'bg-emerald-600 hover:bg-emerald-700'
-                } disabled:opacity-60`}
+                className="w-full h-11 rounded-xl font-semibold text-sm text-white transition-all flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60"
               >
                 {loading
                   ? 'جاري المعالجة...'
                   : mode === 'register'
                     ? 'إنشاء الحساب والدخول'
-                    : mode === 'admin'
-                      ? 'تفعيل ودخول المدير العام'
-                      : 'تسجيل الدخول'}
+                    : 'تسجيل الدخول'}
               </button>
+
+              {canInitializeOfficial && (
+                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 space-y-2.5">
+                  <p className="text-xs text-emerald-800 dark:text-emerald-200 leading-relaxed">
+                    هذا الحساب الرسمي غير مهيأ بكلمة مرور محفوظة في إعدادات الخادم بعد. اضغط أدناه لاعتماد كلمة المرور الحالية والدخول مباشرة.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={handleInitializeOfficialAccount}
+                    className="w-full h-10 rounded-xl font-semibold text-xs text-white bg-emerald-600 hover:bg-emerald-700 transition"
+                  >
+                    اعتماد كلمة المرور والدخول للحساب الرسمي
+                  </button>
+                </div>
+              )}
             </form>
           </div>
         </section>

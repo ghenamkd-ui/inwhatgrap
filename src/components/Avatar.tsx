@@ -1,5 +1,5 @@
 import React from 'react';
-import { BadgeCheck, Shield, Users } from 'lucide-react';
+import { BadgeCheck, Users } from 'lucide-react';
 
 interface AvatarProps {
   src?: string;
@@ -89,17 +89,11 @@ export const Avatar: React.FC<AvatarProps> = ({
 
 export const UserBadges: React.FC<{ isVerified?: boolean; isAdmin?: boolean }> = ({
   isVerified,
-  isAdmin,
 }) => {
-  if (!isVerified && !isAdmin) return null;
+  if (!isVerified) return null;
   return (
     <span className="inline-flex items-center gap-1 shrink-0">
-      {isVerified && (
-        <BadgeCheck className="w-4 h-4 text-emerald-500 inline shrink-0" aria-label="حساب موثق" />
-      )}
-      {isAdmin && (
-        <Shield className="w-3.5 h-3.5 text-rose-500 inline shrink-0" aria-label="مدير عام" />
-      )}
+      <BadgeCheck className="w-4 h-4 text-emerald-500 inline shrink-0" aria-label="الحساب الرسمي الموثق" />
     </span>
   );
 };

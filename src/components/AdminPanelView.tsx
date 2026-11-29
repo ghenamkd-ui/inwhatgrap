@@ -9,7 +9,6 @@ import {
   Shield,
   Sparkles,
   Trash2,
-  UserCheck,
   Users,
 } from 'lucide-react';
 import type { AdminOverview, Conversation, PostItem, StoryItem, User } from '../types';
@@ -72,7 +71,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         <div>
           <h1 className="text-xl font-bold flex items-center gap-2 text-rose-600 dark:text-rose-400">
             <Shield className="w-6 h-6" />
-            <span>مركز هيمنة المدير العام</span>
+            <span>لوحة إدارة التطبيق الرسمية</span>
           </h1>
           <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">
             تحكم شامل وفوري في الحسابات، المنشورات، الريلز، القصص، والقروبات.
@@ -199,7 +198,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                         {u.role === 'admin' && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="text-rose-600 dark:text-rose-400 font-semibold">مدير</span>
+                            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">الحساب الرسمي</span>
                           </>
                         )}
                       </div>
@@ -215,17 +214,6 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       >
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                         <span>{u.isVerified ? 'إلغاء توثيق' : 'توثيق'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onAdminUpdateUser(u.id, { role: u.role === 'admin' ? 'user' : 'admin' })
-                        }
-                        className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-zinc-800 flex items-center gap-1"
-                      >
-                        <UserCheck className="w-3.5 h-3.5 text-indigo-500" />
-                        <span>{u.role === 'admin' ? 'سحب الإدارة' : 'ترقية لمدير'}</span>
                       </button>
 
                       <button

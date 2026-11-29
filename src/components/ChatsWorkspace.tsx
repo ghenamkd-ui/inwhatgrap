@@ -533,7 +533,7 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
           {!activeConv ? (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
               <img
-                src="/src/assets/images/inwhatgrap_logo_1795889559037.jpg"
+                src="/pwa-512x512.png"
                 alt="inwhatgrap"
                 referrerPolicy="no-referrer"
                 className="w-16 h-16 rounded-2xl object-cover mb-4 shadow-sm"
@@ -917,7 +917,7 @@ export const ChatsWorkspace: React.FC<ChatsWorkspaceProps> = ({
                                 className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold flex items-center gap-1.5"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
-                                <span>حذف القروب (المدير)</span>
+                                <span>حذف القروب نهائياً</span>
                               </button>
                             )}
                           </div>
