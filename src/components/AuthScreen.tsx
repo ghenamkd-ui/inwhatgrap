@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, Lock, Mail, Moon, PhoneCall, Sun, User as UserIcon } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, Moon, PhoneCall, Sun, Upload, User as UserIcon } from 'lucide-react';
 import type { AuthStatusResponse, User } from '../types';
 import { apiRequest } from '../utils/api';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -32,6 +32,59 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const [canInitializeOfficial, setCanInitializeOfficial] = useState(false);
+
+  // Personal account restore from backup on login
+  const [showRestoreBox, setShowRestoreBox] = useState(false);
+  const [restoreBackupJson, setRestoreBackupJson] = useState<Record<string, unknown> | null>(null);
+  const [restoreUsernameLabel, setRestoreUsernameLabel] = useState<string | null>(null);
+  const [restorePassword, setRestorePassword] = useState('');
+
+  const handlePickRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as { kind?: string; user?: { username?: string } };
+      if (parsed?.kind !== 'inwhatgrap-user-backup' || !parsed?.user?.username) {
+        setRestoreBackupJson(null);
+        setRestoreUsernameLabel(null);
+        setError('الملف المختار ليس نسخة حساب صالحة.');
+        return;
+      }
+      setRestoreBackupJson(parsed as Record<string, unknown>);
+      setRestoreUsernameLabel(parsed.user.username);
+    } catch {
+      setRestoreBackupJson(null);
+      setRestoreUsernameLabel(null);
+      setError('تعذر قراءة ملف النسخة الاحتياطية.');
+    }
+  };
+
+  const handleRestoreAccountSubmit = async () => {
+    if (!restoreBackupJson) {
+      setError('يرجى اختيار ملف نسخة الحساب أولاً.');
+      return;
+    }
+    if (!restorePassword || restorePassword.length < 6) {
+      setError('يرجى إدخال كلمة مرور الحساب للتحقق.');
+      return;
+    }
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await apiRequest<{ token: string; user: User }>('/api/auth/restore-account', {
+        method: 'POST',
+        body: JSON.stringify({ backup: restoreBackupJson, password: restorePassword }),
+      });
+      onAuthenticated(res.token, res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر استعادة الحساب.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     apiRequest<AuthStatusResponse>('/api/auth/status')
@@ -216,6 +269,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 type="button"
                 onClick={() => {
                   setMode('register');
+                  setShowRestoreBox(false);
                   setError(null);
                 }}
                 className={`flex-1 py-2 px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
@@ -380,6 +434,59 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   >
                     اعتماد كلمة المرور والدخول للحساب الرسمي
                   </button>
+                </div>
+              )}
+
+              {mode === 'login' && (
+                <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowRestoreBox((v) => !v);
+                      setError(null);
+                    }}
+                    className="w-full py-2 rounded-xl text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{showRestoreBox ? 'إخفاء استعادة النسخة' : 'استعادة حسابك من نسخة محفوظة'}</span>
+                  </button>
+
+                  {showRestoreBox && (
+                    <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-700 space-y-2.5">
+                      <p className="text-[11px] text-slate-600 dark:text-zinc-300 leading-relaxed">
+                        اختر ملف نسخة الحساب الذي حفظته مسبقاً من ملفك الشخصي ثم أدخل كلمة المرور للدخول فوراً:
+                      </p>
+                      <label className="w-full h-10 px-3 rounded-xl border border-dashed border-emerald-400 dark:border-emerald-700 bg-white dark:bg-zinc-900 text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-2 cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition">
+                        <Upload className="w-4 h-4" />
+                        <span>
+                          {restoreUsernameLabel
+                            ? `تم اختيار حساب @${restoreUsernameLabel}`
+                            : 'اختيار ملف نسخة الحساب (.json)'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="application/json,.json"
+                          onChange={handlePickRestoreFile}
+                          className="hidden"
+                        />
+                      </label>
+                      <input
+                        type="password"
+                        value={restorePassword}
+                        onChange={(e) => setRestorePassword(e.target.value)}
+                        placeholder="أدخل كلمة مرور الحساب للتحقق"
+                        className="w-full h-10 px-3 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                      <button
+                        type="button"
+                        disabled={loading || !restoreBackupJson}
+                        onClick={handleRestoreAccountSubmit}
+                        className="w-full h-10 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-zinc-900 text-xs font-semibold hover:opacity-90 disabled:opacity-50 transition"
+                      >
+                        {loading ? 'جاري الاستعادة...' : 'استعادة الحساب والدخول'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </form>

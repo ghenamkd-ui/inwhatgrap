@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Ban,
   CheckCircle2,
+  Download,
   Film,
   Image as ImageIcon,
   MessageSquare,
@@ -9,6 +10,7 @@ import {
   Shield,
   Sparkles,
   Trash2,
+  Upload,
   Users,
 } from 'lucide-react';
 import type { AdminOverview, Conversation, PostItem, StoryItem, User } from '../types';
@@ -28,6 +30,7 @@ interface AdminPanelViewProps {
   onDeleteConversation: (convId: string) => Promise<void>;
   onOpenProfile: (userId: string) => void;
   onOpenConversation: (convId: string) => void;
+  onRestoredBackup: () => Promise<void>;
 }
 
 export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
@@ -43,11 +46,61 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   onDeleteConversation,
   onOpenProfile,
   onOpenConversation,
+  onRestoredBackup,
 }) => {
   const [section, setSection] = useState<'users' | 'content' | 'groups'>('users');
   const [query, setQuery] = useState('');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+
+  const handleExportBackup = async () => {
+    setBackupBusy(true);
+    setBackupNotice(null);
+    try {
+      const snapshot = await apiRequest<Record<string, unknown>>('/api/admin/backup');
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `inwhatgrap-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setBackupNotice('تم تنزيل ملف النسخة الاحتياطية بنجاح.');
+    } catch (err) {
+      setBackupNotice(err instanceof Error ? err.message : 'تعذر تنزيل النسخة الاحتياطية.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupBusy(true);
+    setBackupNotice(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as { data?: unknown };
+      const res = await apiRequest<{ ok: boolean; counts: { users: number; posts: number } }>(
+        '/api/admin/restore',
+        {
+          method: 'POST',
+          body: JSON.stringify({ data: parsed?.data ?? parsed }),
+        }
+      );
+      await onRestoredBackup();
+      setBackupNotice(`تمت الاستعادة: ${res.counts.users} حساب و${res.counts.posts} منشور.`);
+    } catch (err) {
+      setBackupNotice(err instanceof Error ? err.message : 'ملف النسخة الاحتياطية غير صالح.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
 
   useEffect(() => {
     apiRequest<AdminOverview>('/api/admin/overview')
@@ -77,17 +130,47 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
             تحكم شامل وفوري في الحسابات، المنشورات، الريلز، القصص، والقروبات.
           </p>
         </div>
-        <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="بحث باسم المستخدم أو البريد..."
-            className="w-full h-10 pr-10 pl-3 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
-          />
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={backupBusy}
+              onClick={handleExportBackup}
+              className="h-10 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition disabled:opacity-60"
+            >
+              <Download className="w-4 h-4" />
+              <span>حفظ نسخة احتياطية</span>
+            </button>
+            <label className="h-10 px-3.5 rounded-xl border border-slate-200 dark:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition">
+              <Upload className="w-4 h-4" />
+              <span>استعادة نسخة</span>
+              <input
+                type="file"
+                accept="application/json,.json"
+                disabled={backupBusy}
+                onChange={handleImportBackup}
+                className="hidden"
+              />
+            </label>
+          </div>
+          <div className="relative w-full sm:w-64">
+            <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="بحث باسم المستخدم أو البريد..."
+              className="w-full h-10 pr-10 pl-3 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+            />
+          </div>
         </div>
       </div>
+
+      {backupNotice && (
+        <div className="px-4 py-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-medium text-emerald-800 dark:text-emerald-200">
+          {backupNotice}
+        </div>
+      )}
 
       {/* Live Metrics Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">

@@ -707,6 +707,10 @@ export default function App() {
               setActiveConversationId(convId);
               setActiveTab('chats');
             }}
+            onRestoredBackup={async () => {
+              await loadBootstrap();
+              showToast('تمت استعادة النسخة الاحتياطية بنجاح');
+            }}
           />
         )}
       </main>

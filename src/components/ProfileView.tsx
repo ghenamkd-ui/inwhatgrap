@@ -3,6 +3,7 @@ import {
   Ban,
   Bookmark,
   CheckCircle2,
+  Download,
   Edit3,
   Film,
   Grid,
@@ -51,6 +52,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [bio, setBio] = useState(profileUser.bio);
   const [avatarUrl, setAvatarUrl] = useState(profileUser.avatarUrl);
   const [saving, setSaving] = useState(false);
+  const [backingUp, setBackingUp] = useState(false);
+  const [backupMsg, setBackupMsg] = useState<string | null>(null);
+
+  const handleDownloadMyBackup = async () => {
+    setBackingUp(true);
+    setBackupMsg(null);
+    try {
+      const snapshot = await apiRequest<Record<string, unknown>>('/api/users/me/backup');
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `inwhatgrap-account-${profileUser.username}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setBackupMsg('تم حفظ نسخة من حسابك في التنزيلات؛ يمكنك استخدامها لاستعادة الحساب من شاشة الدخول في أي وقت.');
+    } catch (err) {
+      setBackupMsg(err instanceof Error ? err.message : 'تعذر حفظ نسخة الحساب.');
+    } finally {
+      setBackingUp(false);
+    }
+  };
 
   const isMe = me.id === profileUser.id;
   const isFollowing = me.following.includes(profileUser.id);
@@ -113,19 +138,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
               <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2">
                 {isMe ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFullName(profileUser.fullName);
-                      setBio(profileUser.bio);
-                      setAvatarUrl(profileUser.avatarUrl);
-                      setEditing(true);
-                    }}
-                    className="px-4 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-zinc-800"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>تعديل الملف</span>
-                  </button>
+                  <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFullName(profileUser.fullName);
+                        setBio(profileUser.bio);
+                        setAvatarUrl(profileUser.avatarUrl);
+                        setEditing(true);
+                      }}
+                      className="px-4 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-zinc-800"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>تعديل الملف</span>
+                    </button>
+                    {me.role !== 'admin' && (
+                      <button
+                        type="button"
+                        disabled={backingUp}
+                        onClick={handleDownloadMyBackup}
+                        className="px-4 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition disabled:opacity-60"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{backingUp ? 'جاري التجهيز...' : 'حفظ نسخة من حسابي'}</span>
+                      </button>
+                    )}
+                  </div>
                 ) : (
                   <>
                     <button
@@ -172,6 +210,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <p className="text-sm text-slate-700 dark:text-zinc-300 leading-relaxed max-w-xl">
                 {profileUser.bio}
               </p>
+            )}
+
+            {backupMsg && isMe && (
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200">
+                {backupMsg}
+              </div>
             )}
 
             {/* Stats Row */}

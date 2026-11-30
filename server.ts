@@ -811,6 +811,193 @@ async function startServer(): Promise<void> {
     res.json({ token, user: sanitizeUser(user, true) });
   });
 
+  // Restore a regular user's own account from their saved backup file (requires matching password)
+  app.post('/api/auth/restore-account', (req, res) => {
+    const { backup, password } = req.body as {
+      backup?: {
+        version?: number;
+        kind?: string;
+        user?: Partial<StoredUser>;
+        posts?: Array<Partial<StoredPost>>;
+        embeddedMedia?: Record<string, string>;
+      };
+      password?: string;
+    };
+
+    if (!password || typeof password !== 'string' || password.length < 6 || password.length > 128) {
+      res.status(400).json({ error: 'يرجى إدخال كلمة مرور الحساب للتحقق قبل الاستعادة.' });
+      return;
+    }
+
+    if (!backup || backup.kind !== 'inwhatgrap-user-backup' || !backup.user || typeof backup.user !== 'object') {
+      res.status(400).json({ error: 'ملف نسخة الحساب غير صالح.' });
+      return;
+    }
+
+    const rawUser = backup.user;
+    const cleanUsername = normalizeUsername(typeof rawUser.username === 'string' ? rawUser.username : '');
+    const cleanContact = typeof rawUser.contact === 'string' ? rawUser.contact.trim().slice(0, 120) : '';
+    const adminEmail = getConfiguredAdminEmail();
+    const adminHandle = normalizeUsername(adminEmail.split('@')[0] || 'admin');
+
+    if (cleanUsername.length < 3 || cleanUsername.length > 30) {
+      res.status(400).json({ error: 'بيانات اسم المستخدم في النسخة غير صالحة.' });
+      return;
+    }
+    if (
+      cleanUsername === 'admin' ||
+      cleanUsername === 'inwhatgrap' ||
+      cleanUsername === adminHandle ||
+      cleanContact.toLowerCase() === adminEmail
+    ) {
+      res.status(403).json({ error: 'لا يمكن استعادة هذا الحساب عبر الاستعادة الفردية.' });
+      return;
+    }
+
+    const storedHash = typeof rawUser.passwordHash === 'string' ? rawUser.passwordHash : null;
+    if (!verifyPassword(password, storedHash)) {
+      res.status(401).json({ error: 'كلمة المرور غير مطابقة لنسخة الحساب المحفوظة.' });
+      return;
+    }
+
+    // If account already exists on server, verify password and log straight in
+    const existing = db.users.find(
+      (u) =>
+        !u.isShowcase &&
+        (u.username.toLowerCase() === cleanUsername ||
+          (cleanContact !== '' && u.contact.toLowerCase() === cleanContact.toLowerCase()))
+    );
+    if (existing) {
+      if (!verifyPassword(password, existing.passwordHash)) {
+        res.status(409).json({ error: 'يوجد حساب مسجل مسبقاً بنفس الاسم أو البريد بكلمة مرور مختلفة.' });
+        return;
+      }
+      if (existing.isSuspended) {
+        res.status(403).json({ error: 'تم تعليق هذا الحساب من قبل إدارة التطبيق.' });
+        return;
+      }
+      const token = signToken(existing.id);
+      res.json({ token, user: sanitizeUser(existing, true), alreadyExisted: true });
+      return;
+    }
+
+    // Safely restore embedded media files (avatars / user post images)
+    const extMap: Record<string, string> = {
+      'image/jpeg': '.jpg',
+      'image/jpg': '.jpg',
+      'image/png': '.png',
+      'image/webp': '.webp',
+      'image/gif': '.gif',
+      'video/mp4': '.mp4',
+      'video/webm': '.webm',
+      'audio/webm': '.webm',
+      'audio/ogg': '.ogg',
+      'audio/mp4': '.mp4',
+      'audio/mpeg': '.mp3',
+    };
+    const remappedUrls = new Map<string, string>();
+    if (backup.embeddedMedia && typeof backup.embeddedMedia === 'object') {
+      let count = 0;
+      for (const [origUrl, dataUrl] of Object.entries(backup.embeddedMedia)) {
+        if (count >= 20) break;
+        if (typeof origUrl !== 'string' || typeof dataUrl !== 'string' || !origUrl.startsWith('/uploads/')) continue;
+        const match = /^data:([a-zA-Z0-9/+.-]+);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+        if (!match) continue;
+        const ext = extMap[match[1].toLowerCase()];
+        if (!ext) continue;
+        const buf = Buffer.from(match[2], 'base64');
+        if (buf.length > 6 * 1024 * 1024) continue;
+        const filename = `${crypto.randomUUID()}${ext}`;
+        const targetPath = path.resolve(UPLOADS_DIR, filename);
+        if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) continue;
+        fs.writeFileSync(targetPath, buf);
+        remappedUrls.set(origUrl, `/uploads/${filename}`);
+        count += 1;
+      }
+    }
+
+    const resolveMediaUrl = (url: unknown): string => {
+      if (typeof url !== 'string' || !url) return '';
+      if (remappedUrls.has(url)) return remappedUrls.get(url)!;
+      if (url.startsWith('/uploads/')) return '';
+      return isSafeMediaUrl(url) ? url : '';
+    };
+
+    const candidateId =
+      typeof rawUser.id === 'string' &&
+      rawUser.id.startsWith('usr_') &&
+      !db.users.some((u) => u.id === rawUser.id)
+        ? rawUser.id.slice(0, 64)
+        : `usr_${crypto.randomUUID().slice(0, 12)}`;
+
+    const validUserIds = new Set(db.users.map((u) => u.id));
+    const safeFollowing = Array.isArray(rawUser.following)
+      ? rawUser.following.filter((id): id is string => typeof id === 'string' && validUserIds.has(id))
+      : ['usr_noor_arch', 'usr_tariq_coffee'];
+
+    const restoredUser: StoredUser = {
+      id: candidateId,
+      username: cleanUsername,
+      fullName:
+        typeof rawUser.fullName === 'string' && rawUser.fullName.trim().length >= 2
+          ? rawUser.fullName.trim().slice(0, 60)
+          : cleanUsername,
+      contact: cleanContact,
+      passwordHash: hashPassword(password),
+      bio: typeof rawUser.bio === 'string' ? rawUser.bio.trim().slice(0, 220) : 'عضو في inwhatgrap',
+      avatarUrl: resolveMediaUrl(rawUser.avatarUrl),
+      role: 'user',
+      isVerified: false,
+      isSuspended: false,
+      followers: [],
+      following: safeFollowing,
+      savedPosts: [],
+      createdAt: typeof rawUser.createdAt === 'number' ? rawUser.createdAt : Date.now(),
+    };
+
+    db.users.push(restoredUser);
+    addUserToCommunityGroup(restoredUser.id);
+
+    const restoredPosts: StoredPost[] = [];
+    if (Array.isArray(backup.posts)) {
+      for (const p of backup.posts.slice(0, 60)) {
+        if (!p || typeof p !== 'object') continue;
+        const postId =
+          typeof p.id === 'string' && p.id.startsWith('post_') && !db.posts.some((x) => x.id === p.id)
+            ? p.id.slice(0, 64)
+            : `post_${crypto.randomUUID().slice(0, 12)}`;
+        const mediaType =
+          p.mediaType === 'video' || p.mediaType === 'text-card' ? p.mediaType : 'image';
+        const mediaUrl = resolveMediaUrl(p.mediaUrl);
+        if (mediaType !== 'text-card' && !mediaUrl) continue;
+        const restoredPost: StoredPost = {
+          id: postId,
+          authorId: restoredUser.id,
+          kind: p.kind === 'reel' ? 'reel' : 'post',
+          mediaUrl,
+          mediaType,
+          caption: typeof p.caption === 'string' ? p.caption.slice(0, 1000) : '',
+          location: typeof p.location === 'string' ? p.location.slice(0, 80) : '',
+          bgTheme: typeof p.bgTheme === 'string' ? p.bgTheme.slice(0, 40) : undefined,
+          likes: [],
+          comments: [],
+          createdAt: typeof p.createdAt === 'number' ? p.createdAt : Date.now(),
+        };
+        db.posts.unshift(restoredPost);
+        restoredPosts.push(restoredPost);
+      }
+    }
+
+    persist();
+    broadcastAll({ type: 'user:created', user: sanitizeUser(restoredUser) });
+    for (const post of restoredPosts) {
+      broadcastAll({ type: 'post:created', post });
+    }
+
+    const token = signToken(restoredUser.id);
+    res.status(201).json({ token, user: sanitizeUser(restoredUser, true) });
+  });
+
   // Current user session check
   app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
     const me = req.currentUser!;
@@ -922,6 +1109,61 @@ async function startServer(): Promise<void> {
     persist();
     broadcastAll({ type: 'user:updated', user: sanitizeUser(me) });
     res.json({ user: sanitizeUser(me, true) });
+  });
+
+  // Export personal account backup for the signed-in user
+  app.get('/api/users/me/backup', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const myPosts = db.posts.filter((p) => p.authorId === me.id).slice(0, 60);
+
+    const extToMime: Record<string, string> = {
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+      '.mp4': 'video/mp4',
+      '.webm': 'video/webm',
+      '.ogg': 'audio/ogg',
+      '.mp3': 'audio/mpeg',
+    };
+    const embeddedMedia: Record<string, string> = {};
+    const urlsToEmbed = [me.avatarUrl, ...myPosts.map((p) => p.mediaUrl)].filter(
+      (u): u is string => typeof u === 'string' && u.startsWith('/uploads/')
+    );
+
+    for (const url of urlsToEmbed.slice(0, 20)) {
+      if (embeddedMedia[url]) continue;
+      const safeName = path.basename(url);
+      const targetPath = path.resolve(UPLOADS_DIR, safeName);
+      if (!targetPath.startsWith(UPLOADS_DIR + path.sep) || !fs.existsSync(targetPath)) continue;
+      const stat = fs.statSync(targetPath);
+      if (stat.size > 3 * 1024 * 1024) continue;
+      const mime = extToMime[path.extname(safeName).toLowerCase()];
+      if (!mime) continue;
+      const base64 = fs.readFileSync(targetPath).toString('base64');
+      embeddedMedia[url] = `data:${mime};base64,${base64}`;
+    }
+
+    res.json({
+      version: 1,
+      kind: 'inwhatgrap-user-backup',
+      exportedAt: Date.now(),
+      user: {
+        id: me.id,
+        username: me.username,
+        fullName: me.fullName,
+        contact: me.contact,
+        passwordHash: me.passwordHash,
+        bio: me.bio,
+        avatarUrl: me.avatarUrl,
+        following: me.following,
+        savedPosts: me.savedPosts,
+        createdAt: me.createdAt,
+      },
+      posts: myPosts,
+      embeddedMedia,
+    });
   });
 
   // Follow / Unfollow user
@@ -1549,9 +1791,92 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
+  // Admin: Export full snapshot backup
+  app.get('/api/admin/backup', requireAuth, requireAdmin, (_req: AuthedRequest, res) => {
+    pruneExpiredStories();
+    res.json({
+      version: 1,
+      app: 'inwhatgrap',
+      exportedAt: Date.now(),
+      data: {
+        users: db.users,
+        posts: db.posts,
+        stories: db.stories,
+        conversations: db.conversations,
+        messages: db.messages,
+        calls: db.calls,
+      },
+    });
+  });
+
+  // Admin: Restore snapshot backup (preserves current sole official account)
+  app.post('/api/admin/restore', requireAuth, requireAdmin, (req: AuthedRequest, res) => {
+    const me = req.currentUser!;
+    const body = req.body as { data?: Partial<DatabaseSchema> };
+    const incoming = body?.data;
+    if (
+      !incoming ||
+      !Array.isArray(incoming.users) ||
+      !Array.isArray(incoming.posts) ||
+      !Array.isArray(incoming.stories) ||
+      !Array.isArray(incoming.conversations) ||
+      !Array.isArray(incoming.messages)
+    ) {
+      res.status(400).json({ error: 'ملف النسخة الاحتياطية غير صالح أو غير مكتمل.' });
+      return;
+    }
+
+    const restoredUsers: StoredUser[] = [];
+    for (const raw of incoming.users) {
+      if (!raw || typeof raw.id !== 'string' || typeof raw.username !== 'string') continue;
+      if (raw.id === me.id || raw.contact?.toLowerCase() === getConfiguredAdminEmail()) continue;
+      restoredUsers.push({
+        id: raw.id.slice(0, 64),
+        username: normalizeUsername(raw.username) || `user_${restoredUsers.length + 1}`,
+        fullName: typeof raw.fullName === 'string' ? raw.fullName.slice(0, 60) : raw.username,
+        contact: typeof raw.contact === 'string' ? raw.contact.slice(0, 120) : '',
+        passwordHash: typeof raw.passwordHash === 'string' ? raw.passwordHash : null,
+        bio: typeof raw.bio === 'string' ? raw.bio.slice(0, 220) : '',
+        avatarUrl: typeof raw.avatarUrl === 'string' && isSafeMediaUrl(raw.avatarUrl) ? raw.avatarUrl : '',
+        role: 'user',
+        isVerified: Boolean(raw.isVerified),
+        isSuspended: Boolean(raw.isSuspended),
+        followers: Array.isArray(raw.followers) ? raw.followers.filter((x) => typeof x === 'string') : [],
+        following: Array.isArray(raw.following) ? raw.following.filter((x) => typeof x === 'string') : [],
+        savedPosts: Array.isArray(raw.savedPosts) ? raw.savedPosts.filter((x) => typeof x === 'string') : [],
+        createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
+        isShowcase: Boolean(raw.isShowcase),
+      });
+    }
+
+    db.users = [me, ...restoredUsers];
+    db.posts = incoming.posts.filter(
+      (p) => p && typeof p.id === 'string' && typeof p.authorId === 'string' && isSafeMediaUrl(p.mediaUrl || '')
+    );
+    db.stories = incoming.stories.filter(
+      (s) => s && typeof s.id === 'string' && typeof s.authorId === 'string' && isSafeMediaUrl(s.mediaUrl || '')
+    );
+    db.conversations = incoming.conversations.filter((c) => c && typeof c.id === 'string');
+    db.messages = incoming.messages.filter((m) => m && typeof m.id === 'string' && typeof m.conversationId === 'string');
+    db.calls = Array.isArray(incoming.calls)
+      ? incoming.calls.filter((c) => c && typeof c.id === 'string')
+      : [];
+
+    addUserToCommunityGroup(me.id);
+    persist();
+    res.json({
+      ok: true,
+      counts: {
+        users: db.users.length,
+        posts: db.posts.length,
+        conversations: db.conversations.length,
+      },
+    });
+  });
+
   // ================== WEBSOCKET REAL-TIME + WEBRTC SIGNALING ==================
 
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ noServer: true });
 
   wss.on('connection', (ws: WebSocket) => {
     let authedUserId: string | null = null;
@@ -1712,6 +2037,7 @@ async function startServer(): Promise<void> {
   // Frontend Vite / Static serving
   const distDir = path.resolve(__dirname, 'dist');
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.join(distDir, 'index.html'));
+  const viteHmrEnabled = !isProd && process.env.DISABLE_HMR !== 'true';
 
   if (isProd) {
     app.use(express.static(distDir));
@@ -1720,15 +2046,44 @@ async function startServer(): Promise<void> {
     });
   } else {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: viteHmrEnabled,
+        ws: { server },
+        allowedHosts: true,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
 
+  server.on('upgrade', (req, socket, head) => {
+    const pathname = (req.url || '').split('?')[0];
+    if (pathname === '/ws') {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+      return;
+    }
+    if (isProd) {
+      socket.destroy();
+    }
+  });
+
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`inwhatgrap server running on http://0.0.0.0:${PORT}`);
   });
+
+  const gracefulFlush = () => {
+    try {
+      persist();
+    } catch {
+      // ignore flush error during shutdown
+    }
+    server.close(() => process.exit(0));
+  };
+  process.on('SIGTERM', gracefulFlush);
+  process.on('SIGINT', gracefulFlush);
 }
 
 startServer().catch((err) => {

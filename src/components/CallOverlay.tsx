@@ -1,5 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff } from 'lucide-react';
+import {
+  Mic,
+  MicOff,
+  Phone,
+  PhoneOff,
+  Video,
+  VideoOff,
+  Volume1,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import type { CallRecord, Conversation, User } from '../types';
 import { formatDuration } from '../utils/api';
 import { Avatar } from './Avatar';
@@ -15,6 +25,8 @@ interface CallOverlayProps {
   onRejectIncoming: (call: CallRecord) => void;
   onHangupActive: (call: CallRecord) => void;
 }
+
+type SoundMode = 'soft' | 'speaker' | 'muted';
 
 export const CallOverlay: React.FC<CallOverlayProps> = ({
   me,
@@ -32,34 +44,59 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
 
+  // Headache-friendly audio controls: default to soft 25% volume and gentle ringtone
+  const [ringMuted, setRingMuted] = useState(false);
+  const [callVolume, setCallVolume] = useState(0.25);
+  const [speakerMuted, setSpeakerMuted] = useState(false);
+  const [soundMode, setSoundMode] = useState<SoundMode>('soft');
+
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const callVolumeRef = useRef(callVolume);
+  const speakerMutedRef = useRef(speakerMuted);
 
-  // Gentle synthesized ringtone using Web Audio API when incoming call arrives
   useEffect(() => {
-    if (!incomingCall) return;
+    callVolumeRef.current = callVolume;
+    speakerMutedRef.current = speakerMuted;
+    const el = remoteVideoRef.current;
+    if (el) {
+      el.muted = speakerMuted;
+      el.volume = speakerMuted ? 0 : Math.min(1, Math.max(0, callVolume));
+    }
+  }, [callVolume, speakerMuted, activeCall?.id]);
+
+  // Reset ringtone mute state when a fresh incoming call arrives
+  useEffect(() => {
+    setRingMuted(false);
+  }, [incomingCall?.id]);
+
+  // Ultra-gentle, low-frequency synthesized ringtone (soft on ears/headache)
+  useEffect(() => {
+    if (!incomingCall || ringMuted) return;
     let ctx: AudioContext | null = null;
     let intervalId: number | null = null;
     try {
       ctx = new AudioContext();
       const ring = () => {
         if (!ctx) return;
+        const now = ctx.currentTime;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(523.25, ctx.currentTime);
-        osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.18);
-        gain.gain.setValueAtTime(0.06, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+        osc.frequency.setValueAtTime(261.63, now);
+        osc.frequency.setValueAtTime(329.63, now + 0.22);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.018, now + 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.58);
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.46);
+        osc.start(now);
+        osc.stop(now + 0.6);
       };
       ring();
-      intervalId = window.setInterval(ring, 1800);
+      intervalId = window.setInterval(ring, 2800);
     } catch {
       // AudioContext blocked prior to gesture
     }
@@ -67,7 +104,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       if (intervalId) window.clearInterval(intervalId);
       ctx?.close().catch(() => {});
     };
-  }, [incomingCall?.id]);
+  }, [incomingCall?.id, ringMuted]);
 
   // Active call duration timer
   useEffect(() => {
@@ -132,6 +169,10 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         const remoteStream = ev.streams[0];
         if (remoteVideoRef.current && remoteStream) {
           remoteVideoRef.current.srcObject = remoteStream;
+          remoteVideoRef.current.muted = speakerMutedRef.current;
+          remoteVideoRef.current.volume = speakerMutedRef.current
+            ? 0
+            : Math.min(1, Math.max(0, callVolumeRef.current));
           if (remoteStream.getVideoTracks().length > 0) {
             setHasRemoteVideo(true);
           }
@@ -249,6 +290,31 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     setCameraOff((c) => !c);
   };
 
+  const selectSoundMode = (mode: SoundMode) => {
+    setSoundMode(mode);
+    if (mode === 'soft') {
+      setSpeakerMuted(false);
+      setCallVolume(0.25);
+    } else if (mode === 'speaker') {
+      setSpeakerMuted(false);
+      setCallVolume(1.0);
+    } else {
+      setSpeakerMuted(true);
+    }
+  };
+
+  const handleVolumeSlider = (val: number) => {
+    const clamped = Math.min(1, Math.max(0, val));
+    setCallVolume(clamped);
+    if (clamped === 0) {
+      setSpeakerMuted(true);
+      setSoundMode('muted');
+    } else {
+      setSpeakerMuted(false);
+      setSoundMode(clamped >= 0.75 ? 'speaker' : 'soft');
+    }
+  };
+
   // Render Incoming Call Ringing Card
   if (incomingCall && !activeCall) {
     const caller = users.find((u) => u.id === incomingCall.callerId);
@@ -297,6 +363,15 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
               )}
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setRingMuted((m) => !m)}
+            className="mx-auto px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 flex items-center justify-center gap-2 transition"
+          >
+            {ringMuted ? <Volume2 className="w-4 h-4 text-emerald-400" /> : <VolumeX className="w-4 h-4" />}
+            <span>{ringMuted ? 'تشغيل الرنين الهادئ' : 'كتم الرنين فوراً'}</span>
+          </button>
         </div>
       </div>
     );
@@ -310,9 +385,10 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     activeCall.callerId === me.id ? activeCall.targetUserIds[0] : activeCall.callerId;
   const otherUser = users.find((u) => u.id === otherId);
   const title = conv?.type === 'group' ? conv.name : otherUser?.fullName || 'مكالمة مجانية';
+  const displayPercent = speakerMuted ? 0 : Math.round(callVolume * 100);
 
   return (
-    <div className="fixed inset-0 z-50 bg-zinc-950/95 backdrop-blur-lg flex flex-col justify-between p-6 text-white">
+    <div className="fixed inset-0 z-50 bg-zinc-950/95 backdrop-blur-lg flex flex-col justify-between p-4 sm:p-6 text-white">
       {/* Top Info */}
       <div className="flex items-center justify-between max-w-4xl w-full mx-auto">
         <div>
@@ -329,7 +405,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       </div>
 
       {/* Center Stage */}
-      <div className="relative flex-1 max-w-4xl w-full mx-auto my-6 rounded-3xl overflow-hidden bg-zinc-900 border border-zinc-800 flex items-center justify-center">
+      <div className="relative flex-1 max-w-4xl w-full mx-auto my-4 sm:my-6 rounded-3xl overflow-hidden bg-zinc-900 border border-zinc-800 flex items-center justify-center">
         <video
           ref={remoteVideoRef}
           autoPlay
@@ -349,7 +425,11 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
               <p className="text-sm text-zinc-400 mt-1">
                 {activeCall.status === 'ringing'
                   ? 'في انتظار الرد...'
-                  : 'المكالمة الصوتية جارية الآن'}
+                  : soundMode === 'muted'
+                    ? 'السماعة مكتومة مؤقتاً'
+                    : soundMode === 'speaker'
+                      ? 'وضع السبيكر العالي مفعّل'
+                      : 'وضع الصوت الهادئ المريح للرأس مفعّل'}
               </p>
             </div>
           </div>
@@ -366,6 +446,67 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
             }`}
           />
         )}
+      </div>
+
+      {/* Sound Comfort Bar (Soft / Speaker / Mute + Volume Slider) */}
+      <div className="max-w-md w-full mx-auto mb-3 bg-zinc-900/90 border border-zinc-800 rounded-2xl p-3 space-y-2.5">
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() => selectSoundMode('soft')}
+            className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
+              soundMode === 'soft'
+                ? 'bg-emerald-600 text-white'
+                : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+            }`}
+          >
+            <Volume1 className="w-4 h-4 shrink-0" />
+            <span>صوت خفيف</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => selectSoundMode('speaker')}
+            className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
+              soundMode === 'speaker'
+                ? 'bg-emerald-600 text-white'
+                : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+            }`}
+          >
+            <Volume2 className="w-4 h-4 shrink-0" />
+            <span>سبيكر</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => selectSoundMode('muted')}
+            className={`py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
+              soundMode === 'muted'
+                ? 'bg-amber-600 text-white'
+                : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+            }`}
+          >
+            <VolumeX className="w-4 h-4 shrink-0" />
+            <span>كتم السماعة</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-3 px-1">
+          <span className="text-[11px] text-zinc-400 whitespace-nowrap">مستوى الصوت</span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={displayPercent}
+            onChange={(e) => handleVolumeSlider(Number(e.target.value) / 100)}
+            aria-label="مستوى صوت المكالمة"
+            className="flex-1 accent-emerald-500 h-1.5 cursor-pointer"
+          />
+          <span className="text-xs font-semibold text-zinc-200 tabular-nums w-10 text-left">
+            {displayPercent}%
+          </span>
+        </div>
       </div>
 
       {/* Bottom Controls */}
